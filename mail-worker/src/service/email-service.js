@@ -276,7 +276,7 @@ const emailService = {
 					messageId: emailRow.messageId
 				});
 			} else {
-				sendResult = await this.sendByResend(resendToken, {
+				sendResult = await (resendToken && resendToken.startsWith('xkeysib-') ? this.sendByBrevo : this.sendByResend).call(this, resendToken, {
 					name,
 					accountEmail: accountRow.email,
 					receiveEmail,
@@ -409,6 +409,36 @@ const emailService = {
 				id: result.messageId
 			}
 		};
+	},
+
+	async sendByBrevo(apiKey, params) {
+		const attachments = [];
+		for (const attachment of params.attachments || []) {
+			const content = await this.toAttachmentBase64(attachment);
+			if (!content) continue;
+			attachments.push({ name: attachment.filename, content });
+		}
+		const body = {
+			sender: { name: params.name, email: params.accountEmail },
+			to: params.receiveEmail.map(email => ({ email })),
+			subject: params.subject,
+			textContent: params.text || undefined,
+			htmlContent: params.html || undefined,
+			attachment: attachments.length ? attachments : undefined
+		};
+		if (params.sendType === 'reply' && params.messageId) {
+			body.headers = { 'In-Reply-To': params.messageId, 'References': params.messageId };
+		}
+		const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+			method: 'POST',
+			headers: { 'api-key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+			body: JSON.stringify(body)
+		});
+		const data = await resp.json().catch(() => ({}));
+		if (!resp.ok) {
+			return { data: null, error: { message: data.message || `Brevo send failed (${resp.status})` } };
+		}
+		return { data: { id: data.messageId }, error: null };
 	},
 
 	async sendByResend(resendToken, params) {
